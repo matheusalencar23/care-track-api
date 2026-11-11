@@ -9,6 +9,7 @@
     "start": "node dist/server.js",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file=.env src/db/migrate.ts",
+    "report:access": "tsx --env-file=.env src/reports/accessReport.ts",
     "lint": "eslint .",
     "test": "vitest run",
     "prepare": "husky",

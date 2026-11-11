@@ -15,6 +15,7 @@ Copie `.env.example` para `.env` e preencha:
 - `JWT_SECRET` — segredo usado para assinar os JWTs
 - `DATABASE_URL` — conexão da API, com o usuário `care_track_app` (sem DELETE e sujeito às políticas de RLS)
 - `DATABASE_MIGRATION_URL` — conexão do dono do schema, usada só pelo `npm run db:migrate`
+- `AUDIT_DATABASE_URL` — opcional; conexão do usuário `care_track_auditor` (só leitura da auditoria), usada só pelo relatório de acessos do operador
 - `CORS_ORIGIN` — origem permitida pelo CORS
 - `EMAIL_VERIFICATION_URL` — URL da página do front-end que confirma o e-mail; o link enviado é `EMAIL_VERIFICATION_URL?token=...`
 - `PASSWORD_RESET_HOST` — URL base usada no link de redefinição de senha
@@ -52,10 +53,11 @@ npm run db:migrate     # cria as tabelas, as políticas e os privilégios
 npm run dev
 ```
 
-O compose cria dois usuários: `care_track` (dono do schema, só para as migrações) e `care_track_app` (o da API). Em outros ambientes, a primeira migração cria o papel `care_track_app` sem login; habilite-o com uma senha forte antes de subir a API:
+O compose cria três usuários: `care_track` (dono do schema, só para as migrações), `care_track_app` (o da API) e `care_track_auditor` (só leitura da auditoria, para o relatório de acessos). Em outros ambientes, as migrações criam os papéis `care_track_app` e `care_track_auditor` sem login; habilite o da API com uma senha forte antes de subi-la, e o de auditoria só onde o relatório for gerado:
 
 ```sql
 ALTER ROLE care_track_app WITH LOGIN PASSWORD '...';
+ALTER ROLE care_track_auditor WITH LOGIN PASSWORD '...';
 ```
 
 O usuário da API nunca deve ser o dono das tabelas nem superusuário: os dois ignoram as políticas de RLS.
@@ -69,6 +71,20 @@ docker compose --profile app up -d --build
 ```
 
 Nesse modo, o serviço `migrate` aplica as migrações (`node dist/db/migrate.js`) antes de a API subir; a API usa o Postgres do compose e roda com `NODE_ENV=production`, o que mantém os rate limits ativos. `docker compose down` para tudo; `docker compose down -v` também apaga os dados.
+
+## Relatório de acessos (operador)
+
+Mostra quem acessou os dados de um paciente, ou o que um profissional acessou, a partir do log de auditoria. Não fica disponível no front nem na API: é um comando do operador, que conecta com o `care_track_auditor` (`AUDIT_DATABASE_URL`), um papel que só lê a auditoria e o nome e o COREN dos profissionais, sem acesso a pacientes, registros ou anexos.
+
+```bash
+npm run report:access -- --patient <id> --out acessos.json                     # local, com o .env
+node dist/reports/accessReport.js --user <id> --from 2026-11-01 --to 2026-11-30 --format csv --out acessos.csv  # na imagem Docker
+```
+
+- `--patient` e/ou `--user` (obrigatório ao menos um), `--from` e `--to` (opcionais: `AAAA-MM-DD`, no fuso de Brasília, com o `--to` incluindo o dia inteiro, ou data e hora ISO 8601 com fuso), `--format` (`json`, o padrão, ou `csv`) e `--out` (obrigatório).
+- Cada linha traz quando (ISO 8601, UTC), quem (ID, nome, COREN e UF), a ação, o recurso, o ID do paciente, o IP e o `requestId`. O nome do paciente não entra: quem pediu o relatório (a enfermeira controladora) sabe de quem é o ID.
+- O arquivo é criado com permissão `0600` e nunca sobrescreve um existente. O CSV usa vírgula, UTF-8 com BOM e neutraliza células que começam com `=`, `+`, `-` ou `@`, para não virarem fórmula na planilha.
+- A geração é registrada no log da aplicação (filtros e total, sem dados pessoais).
 
 ## Testes
 

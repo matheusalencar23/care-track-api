@@ -17,6 +17,8 @@ export const adminUrl = (server: TestDatabaseServer, database: string) =>
 export const appUrl = (server: TestDatabaseServer, database: string) =>
   connectionUrl(server, server.appUser, server.appPassword, database);
 
+let currentServer: TestDatabaseServer | undefined;
+let currentDatabase: string | undefined;
 let adminPool: pg.Pool | undefined;
 let adminDb: NodePgDatabase | undefined;
 let appPool: pg.Pool | undefined;
@@ -25,6 +27,8 @@ export const openTestConnections = (
   server: TestDatabaseServer,
   database: string,
 ) => {
+  currentServer = server;
+  currentDatabase = database;
   adminPool = new pg.Pool({ connectionString: adminUrl(server, database) });
   adminDb = drizzle(adminPool, { casing: "snake_case" });
   appPool = new pg.Pool({ connectionString: appUrl(server, database) });
@@ -69,4 +73,17 @@ export const countRows = async (table: PgTable, where?: SQL) => {
     .where(where);
 
   return row?.total ?? 0;
+};
+
+export const auditorUrl = () => {
+  if (!currentServer || !currentDatabase) {
+    throw new Error("The test database is not connected");
+  }
+
+  return connectionUrl(
+    currentServer,
+    currentServer.auditorUser,
+    currentServer.auditorPassword,
+    currentDatabase,
+  );
 };

@@ -14,6 +14,8 @@ export interface TestDatabaseServer {
   templateDb: string;
   appUser: string;
   appPassword: string;
+  auditorUser: string;
+  auditorPassword: string;
 }
 
 declare module "vitest" {
@@ -24,6 +26,7 @@ declare module "vitest" {
 
 const TEMPLATE_DB = "care_track_template";
 const APP_PASSWORD = "care_track_app";
+const AUDITOR_PASSWORD = "care_track_auditor";
 
 export default async function setup(project: TestProject) {
   const [container, storage] = await Promise.all([
@@ -79,6 +82,9 @@ export default async function setup(project: TestProject) {
   await roleClient.query(
     `ALTER ROLE care_track_app WITH LOGIN PASSWORD '${APP_PASSWORD}'`,
   );
+  await roleClient.query(
+    `ALTER ROLE care_track_auditor WITH LOGIN PASSWORD '${AUDITOR_PASSWORD}'`,
+  );
   await roleClient.end();
 
   project.provide("database", {
@@ -90,6 +96,8 @@ export default async function setup(project: TestProject) {
     templateDb: TEMPLATE_DB,
     appUser: "care_track_app",
     appPassword: APP_PASSWORD,
+    auditorUser: "care_track_auditor",
+    auditorPassword: AUDITOR_PASSWORD,
   });
 
   return async () => {
