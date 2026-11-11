@@ -22,6 +22,7 @@ import { withOwnerScope } from "../../db/db.js";
 interface UploadedFile {
   path: string;
   fileName: string;
+  pdfPassword?: string;
 }
 
 const expiresAt = (ttlSeconds: number) =>
@@ -98,13 +99,29 @@ export const createAttachment = async (
 
   await assertImageConsent(ownerId, patientId, contentType);
 
-  if (attachmentFile.isImage(contentType)) {
-    try {
-      await attachmentFile.removeImageMetadata(file.path);
-    } catch (err) {
-      AppLogger.warn("Image metadata removal failed", errorDetails(err));
-      throw new UnprocessableEntityException("ATTACHMENT_CONTENT_INVALID", []);
+  try {
+    await attachmentFile.removeMetadata(
+      file.path,
+      contentType,
+      file.pdfPassword,
+    );
+  } catch (err) {
+    if (err instanceof attachmentFile.PdfPasswordProtectedError) {
+      throw new UnprocessableEntityException(
+        "ATTACHMENT_PDF_PASSWORD_PROTECTED",
+        [],
+      );
     }
+
+    if (err instanceof attachmentFile.PdfPasswordInvalidError) {
+      throw new UnprocessableEntityException(
+        "ATTACHMENT_PDF_PASSWORD_INVALID",
+        [],
+      );
+    }
+
+    AppLogger.warn("Metadata removal failed", errorDetails(err));
+    throw new UnprocessableEntityException("ATTACHMENT_CONTENT_INVALID", []);
   }
 
   const { size, sha256 } = await attachmentFile.describeFile(file.path);

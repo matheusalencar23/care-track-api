@@ -43,7 +43,13 @@ export const create = async (
     const attachment = await attachmentService.createAttachment(
       req.user.id,
       req.params["id"] as string,
-      { path: req.file.path, fileName: req.body.fileName.trim() },
+      {
+        path: req.file.path,
+        fileName: req.body.fileName.trim(),
+        ...(req.body.password !== undefined && {
+          pdfPassword: req.body.password,
+        }),
+      },
     );
 
     return res.status(201).json(attachment);

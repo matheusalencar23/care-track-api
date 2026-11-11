@@ -56,6 +56,11 @@ export const messages = {
   ATTACHMENT_CONTENT_INVALID:
     "Não foi possível processar o arquivo. Ele pode estar corrompido.",
 
+  ATTACHMENT_PDF_PASSWORD_PROTECTED:
+    "O PDF está protegido por senha. Informe a senha para enviá-lo.",
+
+  ATTACHMENT_PDF_PASSWORD_INVALID: "A senha do PDF está incorreta.",
+
   ATTACHMENT_TOO_LARGE: "O arquivo excede o tamanho máximo permitido.",
 
   ATTACHMENT_CONSENT_REQUIRED:

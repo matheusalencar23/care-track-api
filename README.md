@@ -5,7 +5,7 @@
 - Node `^22.14.0 || >=24.10.0` (exigência do semantic-release). O CI e a imagem usam o Node 24 (`.nvmrc`), que traz o npm 11 — a mesma versão major com que o Dependabot gera o `package-lock.json`
 - PostgreSQL 18 (usa `uuidv7()`)
 - Docker, para o Postgres local e para os testes de integração
-- Perl, usado pelo ExifTool para remover os metadados das imagens (a imagem Docker já o instala)
+- Perl, usado pelo ExifTool para remover os metadados das imagens e dos vídeos, e `qpdf`, para remover os metadados dos PDFs (`sudo apt install qpdf`; a imagem Docker já instala os dois)
 
 ## Configuração
 

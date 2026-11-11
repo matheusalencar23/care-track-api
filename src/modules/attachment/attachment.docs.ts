@@ -7,6 +7,7 @@ import {
 } from "../../docs/apiDocs.js";
 import { ATTACHMENT_CONTENT_TYPES } from "./attachment.model.js";
 import {
+  CreateAttachmentSchema,
   DownloadAttachmentSchema,
   ListAttachmentsSchema,
   PatientParamsSchema,
@@ -54,7 +55,11 @@ const UploadAttachmentSchema = z.object({
     file: z.string().meta({
       format: "binary",
       description:
-        "Arquivo. O tipo é detectado pelo conteúdo, e metadados de imagens (como GPS) são removidos antes de gravar.",
+        "Arquivo. O tipo é detectado pelo conteúdo, e os metadados são removidos antes de gravar: de imagens e vídeos (como GPS, aparelho e data da gravação) e de PDFs (autor, título, XMP). PDFs que pedem senha para abrir só são aceitos com a `password`, e são gravados sem a senha.",
+    }),
+    password: CreateAttachmentSchema.shape.body.shape.password.meta({
+      description:
+        "Senha de abertura do PDF, só quando a resposta anterior foi `ATTACHMENT_PDF_PASSWORD_PROTECTED`. Usada apenas para remover a proteção: não é gravada nem registrada em log. Ignorada para outros arquivos e para PDFs sem senha.",
     }),
   }),
 });
@@ -78,7 +83,7 @@ export const attachmentOperations: ApiOperation[] = [
       ),
       413: errorResponse("Arquivo acima do tamanho máximo."),
       422: validationErrorResponse(
-        "Arquivo ausente, nome inválido, tipo não permitido ou arquivo corrompido.",
+        "Arquivo ausente, nome inválido, tipo não permitido, arquivo corrompido ou cujos metadados não puderam ser removidos (`ATTACHMENT_CONTENT_INVALID`), PDF que pede senha para abrir enviado sem a `password` (`ATTACHMENT_PDF_PASSWORD_PROTECTED`) ou com a senha errada (`ATTACHMENT_PDF_PASSWORD_INVALID`).",
       ),
     },
   },

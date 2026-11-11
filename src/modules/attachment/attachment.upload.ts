@@ -15,6 +15,7 @@ import {
 import { HTTPStatusCode } from "../../shared/httpStatusCode.js";
 
 const FILE_FIELD = "file";
+const PASSWORD_FIELD = "password";
 
 export const UPLOAD_DIR = join(tmpdir(), "care-track-uploads");
 
@@ -23,7 +24,12 @@ mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 });
 const receiveFile = multer({
   dest: UPLOAD_DIR,
   defParamCharset: "utf8",
-  limits: { fileSize: ATTACHMENT_MAX_SIZE_BYTES, files: 1, fields: 0 },
+  limits: {
+    fileSize: ATTACHMENT_MAX_SIZE_BYTES,
+    files: 1,
+    fields: 1,
+    fieldSize: 1024,
+  },
 }).single(FILE_FIELD);
 
 const missingFile = () =>
@@ -69,7 +75,12 @@ export const uploadMiddleware = (
       return next(missingFile());
     }
 
-    req.body = { fileName: req.file.originalname };
+    const password: unknown = req.body?.[PASSWORD_FIELD];
+
+    req.body = {
+      fileName: req.file.originalname,
+      ...(password !== undefined && { password }),
+    };
 
     return next();
   });

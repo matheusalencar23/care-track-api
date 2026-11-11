@@ -25,8 +25,10 @@ vi.mock("../../src/modules/attachment/attachment.file.js", async () => {
   return {
     isImage: actual.isImage,
     isVideo: actual.isVideo,
+    PdfPasswordProtectedError: actual.PdfPasswordProtectedError,
+    PdfPasswordInvalidError: actual.PdfPasswordInvalidError,
     detectContentType: vi.fn(),
-    removeImageMetadata: vi.fn(),
+    removeMetadata: vi.fn(),
     describeFile: vi.fn(),
   };
 });
@@ -71,6 +73,7 @@ const file = { path: "/tmp/upload", fileName: "foto.png" };
 describe("attachmentService.createAttachment", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(attachmentFile.removeMetadata).mockResolvedValue(undefined);
     vi.mocked(attachmentFile.describeFile).mockResolvedValue({
       size: 10,
       sha256: "hash",
@@ -97,7 +100,7 @@ describe("attachmentService.createAttachment", () => {
         "patient-1",
         "image_capture",
       );
-      expect(attachmentFile.removeImageMetadata).not.toHaveBeenCalled();
+      expect(attachmentFile.removeMetadata).not.toHaveBeenCalled();
       expect(storageService.putObject).not.toHaveBeenCalled();
       expect(attachmentRepository.save).not.toHaveBeenCalled();
     },
@@ -115,6 +118,58 @@ describe("attachmentService.createAttachment", () => {
 
     expect(consentService.hasActiveConsent).toHaveBeenCalledTimes(2);
     expect(attachmentRepository.save).not.toHaveBeenCalled();
+  });
+
+  it("should refuse a PDF protected by password before storing it", async () => {
+    vi.mocked(attachmentFile.detectContentType).mockResolvedValue(
+      "application/pdf",
+    );
+    vi.mocked(attachmentFile.removeMetadata).mockRejectedValue(
+      new attachmentFile.PdfPasswordProtectedError(),
+    );
+
+    await expect(
+      createAttachment("owner-1", "patient-1", file),
+    ).rejects.toMatchObject({ code: "ATTACHMENT_PDF_PASSWORD_PROTECTED" });
+
+    expect(storageService.putObject).not.toHaveBeenCalled();
+  });
+
+  it("should pass the PDF password and refuse a wrong one", async () => {
+    vi.mocked(attachmentFile.detectContentType).mockResolvedValue(
+      "application/pdf",
+    );
+    vi.mocked(attachmentFile.removeMetadata).mockRejectedValue(
+      new attachmentFile.PdfPasswordInvalidError(),
+    );
+
+    await expect(
+      createAttachment("owner-1", "patient-1", {
+        ...file,
+        pdfPassword: "12345678900",
+      }),
+    ).rejects.toMatchObject({ code: "ATTACHMENT_PDF_PASSWORD_INVALID" });
+
+    expect(attachmentFile.removeMetadata).toHaveBeenCalledWith(
+      file.path,
+      "application/pdf",
+      "12345678900",
+    );
+    expect(storageService.putObject).not.toHaveBeenCalled();
+  });
+
+  it("should refuse a file whose metadata cannot be removed", async () => {
+    vi.mocked(attachmentFile.detectContentType).mockResolvedValue("video/mp4");
+    vi.mocked(consentService.hasActiveConsent).mockResolvedValue(true);
+    vi.mocked(attachmentFile.removeMetadata).mockRejectedValue(
+      new Error("The video location could not be removed"),
+    );
+
+    await expect(
+      createAttachment("owner-1", "patient-1", file),
+    ).rejects.toMatchObject({ code: "ATTACHMENT_CONTENT_INVALID" });
+
+    expect(storageService.putObject).not.toHaveBeenCalled();
   });
 
   it("should not ask for consent for a PDF", async () => {

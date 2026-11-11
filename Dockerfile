@@ -21,7 +21,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 
-RUN apk add --no-cache perl
+RUN apk add --no-cache perl qpdf
 
 COPY package*.json ./
 

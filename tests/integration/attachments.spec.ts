@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,7 @@ import { attachments } from "../../src/modules/attachment/attachment.model.js";
 import { UPLOAD_DIR } from "../../src/modules/attachment/attachment.upload.js";
 import { auditLogs } from "../../src/modules/audit/auditLog.model.js";
 import { records } from "../../src/modules/record/record.model.js";
+import { AppLogger } from "../../src/shared/appLogger.js";
 import { messages } from "../../src/shared/messages.js";
 import { API, createVerifiedUser, findAuditLogs, userData } from "./helpers.js";
 import { adminQuery, appClient, countRows, testDb } from "./database.js";
@@ -30,13 +32,16 @@ const WEBP = Buffer.from(
   "UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoCAAIAAgA0JaACdLoB+AADsAD+8Oj3/yC5YXXI1/8gP+QH/ID/+PIAAAA=",
   "base64",
 );
-const PDF = Buffer.from("%PDF-1.4\n%conteudo\n");
-const MP4 = Buffer.concat([
-  Buffer.from([0, 0, 0, 24]),
-  Buffer.from("ftypisom"),
-  Buffer.from([0, 0, 2, 0]),
-  Buffer.from("isomiso2"),
-]);
+const fixture = (name: string) =>
+  readFileSync(new URL(`../fixtures/attachments/${name}`, import.meta.url));
+
+const PDF = fixture("document.pdf");
+const LOCKED_PDF = fixture("locked.pdf");
+const RESTRICTED_PDF = fixture("restricted.pdf");
+const CORRUPTED_PDF = Buffer.from("%PDF-1.4\n%conteudo\n");
+const MP4 = fixture("video.mp4");
+const MOV = fixture("video.mov");
+const WEBM = fixture("video.webm");
 
 const exiftool = new ExifTool({ maxProcs: 1 });
 
@@ -180,13 +185,14 @@ describe("Attachments", () => {
         recordId: null,
         fileName: "exame.pdf",
         contentType: "application/pdf",
-        size: PDF.length,
-        sha256: createHash("sha256").update(PDF).digest("hex"),
       });
       expect(response.body).not.toHaveProperty("storageKey");
 
-      expect(await fetchStored(agent, patientId, response.body.id)).toEqual(
-        PDF,
+      const stored = await fetchStored(agent, patientId, response.body.id);
+      expect(stored.subarray(0, 5).toString()).toBe("%PDF-");
+      expect(response.body.size).toBe(stored.length);
+      expect(response.body.sha256).toBe(
+        createHash("sha256").update(stored).digest("hex"),
       );
 
       const logs = await findAuditLogs(eq(auditLogs.userId, user.id));
@@ -553,6 +559,259 @@ describe("Attachments", () => {
     );
   });
 
+  describe("video and PDF metadata", () => {
+    const writeTags = async (
+      file: Buffer,
+      extension: string,
+      tags: Record<string, unknown>,
+    ) => {
+      const dir = await mkdtemp(join(tmpdir(), "attachment-test-"));
+      const path = join(dir, `arquivo.${extension}`);
+
+      try {
+        await writeFile(path, file);
+        await exiftool.write(path, tags as never, {
+          writeArgs: ["-overwrite_original"],
+        });
+        return await readFile(path);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    };
+
+    const locationTags = (tags: object) =>
+      Object.keys(tags).filter((tag) => /^GPS|Location/i.test(tag));
+
+    it.each([
+      ["MP4", MP4, "mp4", "video/mp4"],
+      ["MOV", MOV, "mov", "video/quicktime"],
+    ])(
+      "should remove the location and identifying data from a %s and keep the rotation",
+      async (_name, video, extension, contentType) => {
+        const { agent } = await signedInAgent();
+        const patientId = await createPatient(agent);
+        const original = await writeTags(video, extension, {
+          "Keys:GPSCoordinates": "-23.5, -46.6, 760",
+          "UserData:GPSCoordinates": "-23.5, -46.6, 760",
+          "XMP:GPSLatitude": -23.5,
+          "XMP:GPSLongitude": -46.6,
+          "Keys:Make": "CameraDaMaria",
+          "ItemList:Title": "MariaDaSilva",
+          "QuickTime:CreateDate": "2026:01:01 10:00:00",
+          Rotation: 90,
+        });
+
+        const before = await readTags(original, extension);
+        expect(locationTags(before)).not.toEqual([]);
+        expect(String(before.CreateDate)).toContain("2026");
+
+        const response = await send(
+          agent,
+          patientId,
+          original,
+          `video.${extension}`,
+        ).expect(201);
+        expect(response.body.contentType).toBe(contentType);
+
+        const stored = await fetchStored(agent, patientId, response.body.id);
+        const after = await readTags(stored, extension);
+
+        expect(locationTags(after)).toEqual([]);
+        expect(after.Make).toBeUndefined();
+        expect(after.Title).toBeUndefined();
+        expect(String(after.CreateDate)).not.toContain("2026");
+        expect(after.Rotation).toBe(90);
+        expect(stored.includes("MariaDaSilva")).toBe(false);
+        expect(stored.includes("CameraDaMaria")).toBe(false);
+        expect(response.body.sha256).toBe(
+          createHash("sha256").update(stored).digest("hex"),
+        );
+      },
+    );
+
+    it("should store a WebM without location as it came", async () => {
+      const { agent } = await signedInAgent();
+      const patientId = await createPatient(agent);
+
+      const response = await send(agent, patientId, WEBM, "video.webm").expect(
+        201,
+      );
+
+      expect(response.body.contentType).toBe("video/webm");
+      expect(await fetchStored(agent, patientId, response.body.id)).toEqual(
+        WEBM,
+      );
+    });
+
+    it("should remove the author and keep no trace of it in the PDF", async () => {
+      const { agent } = await signedInAgent();
+      const patientId = await createPatient(agent, { withConsent: false });
+      const original = await writeTags(PDF, "pdf", {
+        "PDF:Author": "MariaDaSilva",
+        "PDF:Title": "LaudoDoJoao",
+        "XMP-dc:Creator": "MariaDaSilva",
+      });
+      expect((await readTags(original, "pdf")).Author).toBe("MariaDaSilva");
+
+      const response = await send(
+        agent,
+        patientId,
+        original,
+        "laudo.pdf",
+      ).expect(201);
+
+      const stored = await fetchStored(agent, patientId, response.body.id);
+      const after = await readTags(stored, "pdf");
+      expect(after.Author).toBeUndefined();
+      expect(after.Title).toBeUndefined();
+      expect(after.Creator).toBeUndefined();
+      expect(after.PageCount).toBe(1);
+      expect(stored.includes("MariaDaSilva")).toBe(false);
+      expect(stored.includes("LaudoDoJoao")).toBe(false);
+    });
+
+    it("should clean and decrypt a PDF that only restricts editing", async () => {
+      const { agent } = await signedInAgent();
+      const patientId = await createPatient(agent);
+
+      const response = await send(
+        agent,
+        patientId,
+        RESTRICTED_PDF,
+        "laudo.pdf",
+      ).expect(201);
+
+      const stored = await fetchStored(agent, patientId, response.body.id);
+      const after = await readTags(stored, "pdf");
+      expect(after.Author).toBeUndefined();
+      expect(after.Encryption).toBeUndefined();
+      expect(stored.includes("MariaDaSilva")).toBe(false);
+    });
+
+    it("should refuse a PDF that needs a password to open", async () => {
+      const { agent } = await signedInAgent();
+      const patientId = await createPatient(agent);
+
+      const response = await send(
+        agent,
+        patientId,
+        LOCKED_PDF,
+        "laudo.pdf",
+      ).expect(422);
+
+      expect(response.body).toMatchObject(
+        code("ATTACHMENT_PDF_PASSWORD_PROTECTED"),
+      );
+      expect(await countRows(attachments)).toBe(0);
+      await expectNoTemporaryFiles();
+    });
+
+    describe("with the password", () => {
+      const sendWithPassword = (
+        agent: Agent,
+        patientId: string,
+        file: Buffer,
+        password: string,
+      ) =>
+        agent
+          .post(attachmentsUrl(patientId))
+          .field("password", password)
+          .attach("file", file, { filename: "laudo.pdf" });
+
+      it("should unlock the PDF and store it without the password", async () => {
+        const { agent } = await signedInAgent();
+        const patientId = await createPatient(agent);
+
+        const response = await sendWithPassword(
+          agent,
+          patientId,
+          LOCKED_PDF,
+          "user",
+        ).expect(201);
+
+        const stored = await fetchStored(agent, patientId, response.body.id);
+        const after = await readTags(stored, "pdf");
+        expect(after.Encryption).toBeUndefined();
+        expect(after.PageCount).toBe(1);
+        await expectNoTemporaryFiles();
+      });
+
+      it("should refuse a wrong password without logging it", async () => {
+        const { agent } = await signedInAgent();
+        const patientId = await createPatient(agent);
+        const password = "12345678900";
+        const logged = (["debug", "info", "warn", "error"] as const).map(
+          (level) => vi.spyOn(AppLogger, level),
+        );
+
+        try {
+          const response = await sendWithPassword(
+            agent,
+            patientId,
+            LOCKED_PDF,
+            password,
+          ).expect(422);
+
+          expect(response.body).toMatchObject(
+            code("ATTACHMENT_PDF_PASSWORD_INVALID"),
+          );
+          expect(JSON.stringify(response.body)).not.toContain(password);
+          expect(
+            JSON.stringify(logged.flatMap((spy) => spy.mock.calls)),
+          ).not.toContain(password);
+        } finally {
+          logged.forEach((spy) => spy.mockRestore());
+        }
+
+        expect(await countRows(attachments)).toBe(0);
+        await expectNoTemporaryFiles();
+      });
+
+      it("should ignore the password of a PDF without protection", async () => {
+        const { agent } = await signedInAgent();
+        const patientId = await createPatient(agent);
+
+        await sendWithPassword(agent, patientId, PDF, "qualquer").expect(201);
+      });
+
+      it.each([
+        ["an empty password", ""],
+        ["a password too long", "x".repeat(128)],
+      ])("should reject %s", async (_case, password) => {
+        const { agent } = await signedInAgent();
+        const patientId = await createPatient(agent);
+
+        const response = await sendWithPassword(
+          agent,
+          patientId,
+          LOCKED_PDF,
+          password,
+        ).expect(422);
+
+        expect(response.body.errors).toEqual([
+          expect.objectContaining({ location: "body", path: "password" }),
+        ]);
+        await expectNoTemporaryFiles();
+      });
+    });
+
+    it("should refuse a corrupted PDF", async () => {
+      const { agent } = await signedInAgent();
+      const patientId = await createPatient(agent);
+
+      const response = await send(
+        agent,
+        patientId,
+        CORRUPTED_PDF,
+        "laudo.pdf",
+      ).expect(422);
+
+      expect(response.body).toMatchObject(code("ATTACHMENT_CONTENT_INVALID"));
+      expect(await countRows(attachments)).toBe(0);
+      await expectNoTemporaryFiles();
+    });
+  });
+
   describe("records with attachments", () => {
     it("should create a record with attachments and show them in the timeline", async () => {
       const { user, agent } = await signedInAgent();
@@ -785,9 +1044,9 @@ describe("Attachments", () => {
         .query({ status: "voided" })
         .expect(200);
 
-      expect(active.body.items.map((item: { id: string }) => item.id)).toEqual(
-        [kept],
-      );
+      expect(active.body.items.map((item: { id: string }) => item.id)).toEqual([
+        kept,
+      ]);
       expect(
         onlyVoided.body.items.map((item: { id: string }) => item.id),
       ).toEqual([voided]);
@@ -881,7 +1140,9 @@ describe("Attachments", () => {
       const standardFile = await fetch(standard.body.downloadUrl);
       const inlineFile = await fetch(inline.body.downloadUrl);
 
-      expect(standardFile.headers.get("content-disposition")).toBe("attachment");
+      expect(standardFile.headers.get("content-disposition")).toBe(
+        "attachment",
+      );
       expect(inlineFile.headers.get("content-disposition")).toBe("inline");
       expect(inlineFile.headers.get("content-type")).toBe("image/png");
     });

@@ -1,5 +1,7 @@
 import z from "zod";
 
+export const PDF_PASSWORD_MAX_LENGTH = 127;
+
 export const ATTACHMENT_FILE_NAME_MAX_LENGTH = 255;
 export const RECORD_ATTACHMENTS_MAX = 20;
 
@@ -39,6 +41,15 @@ export const CreateAttachmentSchema = z.object({
         `O nome do arquivo deve ter no máximo ${ATTACHMENT_FILE_NAME_MAX_LENGTH} caracteres`,
       )
       .refine((name) => !/\p{Cc}/u.test(name), "Nome do arquivo inválido"),
+    password: z
+      .string("Senha do PDF inválida")
+      .nonempty("Informe a senha do PDF")
+      .max(
+        PDF_PASSWORD_MAX_LENGTH,
+        `A senha do PDF deve ter no máximo ${PDF_PASSWORD_MAX_LENGTH} caracteres`,
+      )
+      .refine((password) => !/[\r\n\0]/.test(password), "Senha do PDF inválida")
+      .optional(),
   }),
 });
 
