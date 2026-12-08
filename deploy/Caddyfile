@@ -1,0 +1,10 @@
+{
+	email {$ACME_EMAIL}
+	admin off
+}
+
+{$DOMAIN} {
+	header -Server
+
+	reverse_proxy api:3001
+}

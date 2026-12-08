@@ -168,6 +168,6 @@ Consentimentos: registram a autorização do paciente para usos que exigem conse
 
 Os PRs para `master` e `develop` passam pelo CI (`.github/workflows/ci.yml`): lint, testes e build, validação das mensagens de commit e build da imagem Docker.
 
-A cada push na `master`, o `release-docker.yml` repete essas verificações e roda o semantic-release. Se os commits gerarem uma nova versão (`feat`, `fix` ou breaking change), o release é criado no GitHub e a imagem Docker é publicada em `ghcr.io/matheusalencar23/care-track-api` com a tag da versão e `latest`. Ainda não há deploy automático: o fluxo termina na publicação da imagem.
+A cada push na `master`, o `release-docker.yml` repete essas verificações e roda o semantic-release. Se os commits gerarem uma nova versão (`feat`, `fix` ou breaking change), o release é criado no GitHub, a imagem Docker é publicada em `ghcr.io/matheusalencar23/care-track-api` (para `amd64` e `arm64`) com a tag da versão e `latest`, e o job de deploy, depois da sua aprovação no environment `production`, atualiza a VM da Oracle. A preparação da VM e do GitHub, o funcionamento do deploy e a operação estão em [docs/deploy.md](docs/deploy.md); os arquivos de produção ficam em `deploy/`.
 
 As dependências são atualizadas pelo Dependabot (`.github/dependabot.yml`), com PRs semanais para a `develop`.

@@ -24,15 +24,17 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   release:
-    name: Release and publish Docker image
+    name: Release
     needs: check
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: write
       issues: write
       pull-requests: write
-      packages: write
+    outputs:
+      released: ${{ steps.release.outputs.released }}
+      version: ${{ steps.release.outputs.version }}
 
     steps:
       - name: Checkout
@@ -49,8 +51,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Além da tag e do release no GitHub, atualiza a versão do package.json
-      # no workspace (sem commit), que vai para dentro da imagem
       - name: Semantic Release
         run: npx semantic-release
         env:
@@ -69,35 +69,175 @@ jobs:
             echo "Nenhuma versão nova nesta execução."
           fi
 
+  image:
+    name: Docker image (${{ matrix.arch }})
+    needs: release
+    if: needs.release.outputs.released == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set package version
+        run: npm version "${{ needs.release.outputs.version }}" --no-git-tag-version --allow-same-version
+
       - name: Docker metadata
-        if: steps.release.outputs.released == 'true'
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
-          tags: |
-            type=semver,pattern={{version}},value=${{ steps.release.outputs.version }}
-            type=raw,value=latest
 
       - name: Set up Docker Buildx
-        if: steps.release.outputs.released == 'true'
         uses: docker/setup-buildx-action@v4
 
       - name: Login to GHCR
-        if: steps.release.outputs.released == 'true'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push Docker image
-        if: steps.release.outputs.released == 'true'
+      - name: Build and push by digest
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          platforms: linux/${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+
+      - name: Export digest
+        run: |
+          mkdir -p "${{ runner.temp }}/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          touch "${{ runner.temp }}/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  manifest:
+    name: Docker manifest
+    needs: [release, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.release.outputs.version }}
+            type=raw,value=latest
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create multi-arch manifest
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          args=()
+          while read -r tag; do
+            args+=(-t "$tag")
+          done < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          for digest in *; do
+            args+=("${{ env.IMAGE }}@sha256:$digest")
+          done
+          docker buildx imagetools create "${args[@]}"
+
+      - name: Inspect image
+        run: docker buildx imagetools inspect "${{ env.IMAGE }}:${{ needs.release.outputs.version }}"
+
+  deploy:
+    name: Deploy
+    needs: [release, manifest]
+    if: vars.DEPLOY_HOST != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://${{ vars.DEPLOY_DOMAIN }}/api/v1/health
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: deploy
+
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          {
+            echo "Host production"
+            echo "  HostName ${{ vars.DEPLOY_HOST }}"
+            echo "  User ${{ vars.DEPLOY_USER }}"
+            echo "  IdentityFile ~/.ssh/deploy_key"
+            echo "  IdentitiesOnly yes"
+            echo "  StrictHostKeyChecking yes"
+          } > ~/.ssh/config
+
+      - name: Copy deploy files
+        run: >
+          rsync -rlptz --chmod=D755,F644
+          deploy/Caddyfile deploy/compose.yaml deploy/deploy.sh deploy/.env.example deploy/postgres
+          production:/opt/care-track/
+
+      - name: Deploy
+        run: >
+          ssh production
+          "cd /opt/care-track
+          && chmod 755 deploy.sh postgres/init-roles.sh
+          && ./deploy.sh ${{ needs.release.outputs.version }}"
+
+      - name: Check public health
+        run: |
+          body=$(curl -fsS --retry 5 --retry-delay 5 --retry-all-errors "https://${{ vars.DEPLOY_DOMAIN }}/api/v1/health")
+          echo "$body"
+          test "$(jq -r .version <<< "$body")" = "${{ needs.release.outputs.version }}"
