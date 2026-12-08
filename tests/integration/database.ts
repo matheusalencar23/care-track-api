@@ -87,3 +87,16 @@ export const auditorUrl = () => {
     currentDatabase,
   );
 };
+
+export const cleanerUrl = () => {
+  if (!currentServer || !currentDatabase) {
+    throw new Error("The test database is not connected");
+  }
+
+  return connectionUrl(
+    currentServer,
+    currentServer.cleanerUser,
+    currentServer.cleanerPassword,
+    currentDatabase,
+  );
+};

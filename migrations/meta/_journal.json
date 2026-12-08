@@ -169,6 +169,20 @@
       "when": 1794424356263,
       "tag": "0023_patient_export_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796756964917,
+      "tag": "0024_attachment_cleaner_role",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796756979075,
+      "tag": "0025_attachment_cleanup_policies",
+      "breakpoints": true
     }
   ]
 }

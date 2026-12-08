@@ -16,6 +16,7 @@ Copie `.env.example` para `.env` e preencha:
 - `DATABASE_URL` — conexão da API, com o usuário `care_track_app` (sem DELETE e sujeito às políticas de RLS)
 - `DATABASE_MIGRATION_URL` — conexão do dono do schema, usada só pelo `npm run db:migrate`
 - `AUDIT_DATABASE_URL` — opcional; conexão do usuário `care_track_auditor` (só leitura da auditoria), usada só pelo relatório de acessos do operador
+- `CLEANUP_DATABASE_URL` — opcional; conexão do usuário `care_track_cleaner`, usada só pela limpeza de anexos abandonados do operador
 - `CORS_ORIGIN` — origem permitida pelo CORS
 - `EMAIL_VERIFICATION_URL` — URL da página do front-end que confirma o e-mail; o link enviado é `EMAIL_VERIFICATION_URL?token=...`
 - `PASSWORD_RESET_HOST` — URL base usada no link de redefinição de senha
@@ -24,6 +25,7 @@ Copie `.env.example` para `.env` e preencha:
 - `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` e `S3_FORCE_PATH_STYLE` — armazenamento de arquivos compatível com S3 (anexos)
 - `S3_PUBLIC_ENDPOINT` — opcional; endereço usado nas URLs assinadas quando o navegador e a API acessam o armazenamento por endereços diferentes (padrão: `S3_ENDPOINT`)
 - `ATTACHMENT_MAX_SIZE_BYTES` — opcional; tamanho máximo de um anexo (padrão: 200 MiB)
+- `API_DOCS_ENABLED` — opcional; liga (`true`) ou desliga (qualquer outro valor, como `false`) a documentação da API (Swagger UI em `/api/v1/docs` e `/api/v1/docs/openapi.json`). Sem a variável, fica ligada fora de produção e desligada com `NODE_ENV=production`
 
 `TRUST_PROXY` é opcional e diz em quais intermediários (balanceador, servidor do front) a API confia para descobrir o IP do cliente pelo header `X-Forwarded-For`. Esse IP vai para o log de auditoria e para os rate limits por IP. Aceita o número de intermediários entre o cliente e a API (padrão `1`) ou uma lista de IPs/sub-redes confiáveis (ex.: `10.0.0.0/8, loopback`), que é a opção mais segura quando os endereços são conhecidos. `true`/`false` são recusados: confiar em qualquer um permitiria forjar o IP. Com o valor errado, ou todos os acessos aparecem com o IP do intermediário (o limite de login passa a ser dividido por todos os usuários), ou o cliente consegue inventar o próprio IP.
 
@@ -36,6 +38,8 @@ Suba o Postgres e o armazenamento de arquivos (SeaweedFS, compatível com S3) do
 ```
 DATABASE_URL=postgres://care_track_app:care_track_app@localhost:5432/care_track
 DATABASE_MIGRATION_URL=postgres://care_track:care_track@localhost:5432/care_track
+AUDIT_DATABASE_URL=postgres://care_track_auditor:care_track_auditor@localhost:5432/care_track
+CLEANUP_DATABASE_URL=postgres://care_track_cleaner:care_track_cleaner@localhost:5432/care_track
 
 S3_ENDPOINT=http://localhost:8333
 S3_REGION=us-east-1
@@ -53,11 +57,12 @@ npm run db:migrate     # cria as tabelas, as políticas e os privilégios
 npm run dev
 ```
 
-O compose cria três usuários: `care_track` (dono do schema, só para as migrações), `care_track_app` (o da API) e `care_track_auditor` (só leitura da auditoria, para o relatório de acessos). Em outros ambientes, as migrações criam os papéis `care_track_app` e `care_track_auditor` sem login; habilite o da API com uma senha forte antes de subi-la, e o de auditoria só onde o relatório for gerado:
+O compose cria quatro usuários: `care_track` (dono do schema, só para as migrações), `care_track_app` (o da API), `care_track_auditor` (só leitura da auditoria, para o relatório de acessos) e `care_track_cleaner` (para a limpeza de anexos abandonados). O `init.sql` do compose só roda com o volume vazio: num volume antigo, crie o `care_track_cleaner` com o `ALTER ROLE` abaixo depois de aplicar as migrações. Em outros ambientes, as migrações criam os papéis `care_track_app`, `care_track_auditor` e `care_track_cleaner` sem login; habilite o da API com uma senha forte antes de subi-la, e os do operador só onde o relatório e a limpeza forem executados:
 
 ```sql
 ALTER ROLE care_track_app WITH LOGIN PASSWORD '...';
 ALTER ROLE care_track_auditor WITH LOGIN PASSWORD '...';
+ALTER ROLE care_track_cleaner WITH LOGIN PASSWORD '...';
 ```
 
 O usuário da API nunca deve ser o dono das tabelas nem superusuário: os dois ignoram as políticas de RLS.
@@ -85,6 +90,22 @@ node dist/reports/accessReport.js --user <id> --from 2026-11-01 --to 2026-11-30 
 - Cada linha traz quando (ISO 8601, UTC), quem (ID, nome, COREN e UF), a ação, o recurso, o ID do paciente, o IP e o `requestId`. O nome do paciente não entra: quem pediu o relatório (a enfermeira controladora) sabe de quem é o ID.
 - O arquivo é criado com permissão `0600` e nunca sobrescreve um existente. O CSV usa vírgula, UTF-8 com BOM e neutraliza células que começam com `=`, `+`, `-` ou `@`, para não virarem fórmula na planilha.
 - A geração é registrada no log da aplicação (filtros e total, sem dados pessoais).
+
+## Limpeza de anexos abandonados (operador)
+
+Apaga, no banco e no bucket, os anexos enviados que nunca foram ligados a um registro (o rascunho que a enfermeira abandonou) e os arquivos do bucket sem anexo no banco (sobra de uma falha entre a gravação no bucket e a transação no banco). A API não tem DELETE no banco nem no bucket, então é um comando do operador:
+
+```bash
+npm run cleanup:attachments                                     # local, com o .env: só lista o que seria apagado
+node dist/jobs/attachmentCleanup.js --older-than-hours 48 --apply   # na imagem Docker: apaga de fato
+```
+
+- Sem `--apply`, nada é apagado: o comando só registra no log o que apagaria. Rode assim primeiro.
+- `--older-than-hours` (padrão `24`, mínimo `1`) é a idade mínima do anexo e do arquivo no bucket. Um rascunho mais novo que isso continua disponível para a enfermeira ligar a um registro; se ela tentar ligar um anexo já apagado, a criação do registro responde 409 `ATTACHMENT_NOT_AVAILABLE`.
+- Variáveis: `CLEANUP_DATABASE_URL` e as mesmas `S3_*` da API, mas com uma credencial do bucket que possa listar e apagar objetos (a da API não pode). O comando não lê as demais variáveis da API.
+- Conecta com o `care_track_cleaner`, que só enxerga anexos sem registro (RLS) e só as colunas `id`, `record_id`, `storage_key`, `size` e `created_at` (sem nome do arquivo, pacientes ou registros). Para saber se um arquivo do bucket ainda tem anexo, usa a função `attachment_storage_keys_in_use`, que só responde quais chaves existem. Um trigger recusa apagar anexo ligado a registro, até para o dono do schema.
+- Só considera os arquivos com o prefixo `attachments/` no bucket. A linha do banco é apagada antes do arquivo; se a remoção do arquivo falhar, o erro vai para o log, o comando termina com código 1 e o arquivo é apagado na execução seguinte, como arquivo sem anexo.
+- Cada item apagado é registrado no log pelo ID do anexo e pela chave no bucket (aleatória), sem dados do paciente, e o resumo final traz as contagens.
 
 ## Testes
 

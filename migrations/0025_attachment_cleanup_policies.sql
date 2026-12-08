@@ -1,0 +1,2 @@
+CREATE POLICY "attachments_cleanup_select" ON "attachments" AS PERMISSIVE FOR SELECT TO "care_track_cleaner" USING (record_id is null);--> statement-breakpoint
+CREATE POLICY "attachments_cleanup_delete" ON "attachments" AS PERMISSIVE FOR DELETE TO "care_track_cleaner" USING (record_id is null);

@@ -6,6 +6,6 @@ export default defineConfig({
   out: "./migrations",
   casing: "snake_case",
   entities: {
-    roles: { provider: "", include: ["care_track_app"] },
+    roles: { provider: "", include: ["care_track_app", "care_track_cleaner"] },
   },
 });

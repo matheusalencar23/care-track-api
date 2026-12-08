@@ -18,6 +18,8 @@ export const updatedAt = () =>
 
 export const appRole = pgRole("care_track_app").existing();
 
+export const cleanerRole = pgRole("care_track_cleaner").existing();
+
 export const ownerIsolationPolicy = (table: string) =>
   pgPolicy(`${table}_owner_isolation`, {
     as: "permissive",

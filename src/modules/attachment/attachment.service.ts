@@ -5,7 +5,7 @@ import * as consentService from "../consent/consent.service.js";
 import * as auditLogService from "../audit/auditLog.service.js";
 import * as storageService from "../../services/storage/storage.service.js";
 import * as attachmentFile from "./attachment.file.js";
-import type { Attachment } from "./attachment.model.js";
+import { ATTACHMENT_KEY_PREFIX, type Attachment } from "./attachment.model.js";
 import type {
   AttachmentDisposition,
   ListAttachmentsQuery,
@@ -125,7 +125,7 @@ export const createAttachment = async (
   }
 
   const { size, sha256 } = await attachmentFile.describeFile(file.path);
-  const storageKey = `attachments/${randomUUID()}`;
+  const storageKey = `${ATTACHMENT_KEY_PREFIX}${randomUUID()}`;
 
   await storageService.putObject(storageKey, file.path, contentType, size);
 

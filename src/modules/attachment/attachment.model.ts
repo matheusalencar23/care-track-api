@@ -4,12 +4,18 @@ import {
   check,
   foreignKey,
   index,
+  pgPolicy,
   pgTable,
   text,
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
-import { createdAt, id, ownerIsolationPolicy } from "../../db/columns.js";
+import {
+  cleanerRole,
+  createdAt,
+  id,
+  ownerIsolationPolicy,
+} from "../../db/columns.js";
 import { patients } from "../patient/patient.model.js";
 import { records } from "../record/record.model.js";
 import { users } from "../user/user.model.js";
@@ -23,6 +29,8 @@ export const ATTACHMENT_CONTENT_TYPES = [
   "video/quicktime",
   "video/webm",
 ] as const;
+
+export const ATTACHMENT_KEY_PREFIX = "attachments/";
 
 export const attachments = pgTable(
   "attachments",
@@ -68,6 +76,18 @@ export const attachments = pgTable(
       sql`btrim(${table.fileName}) <> ''`,
     ),
     ownerIsolationPolicy("attachments"),
+    pgPolicy("attachments_cleanup_select", {
+      as: "permissive",
+      for: "select",
+      to: cleanerRole,
+      using: sql`record_id is null`,
+    }),
+    pgPolicy("attachments_cleanup_delete", {
+      as: "permissive",
+      for: "delete",
+      to: cleanerRole,
+      using: sql`record_id is null`,
+    }),
   ],
 );
 
