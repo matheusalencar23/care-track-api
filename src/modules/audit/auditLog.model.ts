@@ -12,6 +12,7 @@ export const AUDIT_ACTIONS = [
   "patient.update",
   "patient.archive",
   "patient.unarchive",
+  "patient.export",
   "consent.grant",
   "consent.list",
   "consent.revoke",

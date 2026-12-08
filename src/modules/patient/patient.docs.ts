@@ -82,6 +82,23 @@ export const patientOperations: ApiOperation[] = [
     },
   },
   {
+    method: "get",
+    path: "/patients/:id/export",
+    tag: "Pacientes",
+    summary: "Exporta o histórico do paciente",
+    description:
+      "Para atender o direito de acesso e de portabilidade do paciente (LGPD). Devolve um `.zip` com `historico.pdf` (dados cadastrais, consentimentos ativos e os registros ativos na versão atual, do mais antigo para o mais novo, com autor e anexos) e a pasta `anexos/` com os arquivos originais, citados no PDF pelo caminho. Registros anulados e versões anteriores ficam de fora. Fotos e vídeos só entram com um consentimento `image_capture` ativo e sem `needsRenewal`; sem ele, o PDF os lista como não incluídos. PDFs entram sempre. Funciona também para paciente arquivado. A exportação é registrada na auditoria (`patient.export`). O nome do arquivo baixado leva o ID do paciente e a data, nunca o nome dele.",
+    authenticated: true,
+    request: GetPatientSchema,
+    responses: {
+      200: {
+        description: "Arquivo `.zip` com o histórico.",
+        contentType: "application/zip",
+      },
+      404: notFound,
+    },
+  },
+  {
     method: "put",
     path: "/patients/:id",
     tag: "Pacientes",

@@ -11,6 +11,7 @@ export const component = <T extends z.ZodType>(id: string, schema: T) => {
 export interface ApiResponse {
   description: string;
   schema?: z.ZodType;
+  contentType?: string;
   headers?: Record<string, { description: string; schema: object }>;
 }
 

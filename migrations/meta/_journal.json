@@ -162,6 +162,13 @@
       "when": 1794421797766,
       "tag": "0022_audit_reader_role",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1794424356263,
+      "tag": "0023_patient_export_audit",
+      "breakpoints": true
     }
   ]
 }

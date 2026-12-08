@@ -1,4 +1,5 @@
 import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
 import {
   GetObjectCommand,
   PutObjectCommand,
@@ -64,4 +65,16 @@ export const createDownloadUrl = async (
     }),
     { expiresIn: DOWNLOAD_URL_TTL_SECONDS },
   );
+};
+
+export const getObjectStream = async (key: string) => {
+  const response = await client.send(
+    new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }),
+  );
+
+  if (!(response.Body instanceof Readable)) {
+    throw new Error("The storage returned an empty object");
+  }
+
+  return response.Body;
 };

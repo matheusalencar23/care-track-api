@@ -195,6 +195,13 @@ const buildResponses = (operation: ApiOperation) => {
                 "application/json": { schema: componentRef(response.schema) },
               },
             }),
+            ...(response.contentType && {
+              content: {
+                [response.contentType]: {
+                  schema: { type: "string", format: "binary" },
+                },
+              },
+            }),
           },
         ];
       }),

@@ -56,6 +56,12 @@ routes.post(
   patientController.unarchive,
 );
 
+routes.get(
+  "/:id/export",
+  schemaValidationMiddleware(GetPatientSchema),
+  patientController.exportPatient,
+);
+
 routes.use("/:id/consents", consentRoutes);
 
 routes.use("/:id/records", recordRoutes);

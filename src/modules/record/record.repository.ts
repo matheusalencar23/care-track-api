@@ -1,4 +1,13 @@
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+} from "drizzle-orm";
 import { getDb, single } from "../../db/db.js";
 import {
   records,
@@ -218,4 +227,53 @@ export const listForPatient = async (
     }),
     hasMore: rows.length > query.limit,
   };
+};
+
+export const listActiveWithCurrentVersion = async (
+  ownerId: string,
+  patientId: string,
+) => {
+  const rows = await getDb()
+    .select()
+    .from(records)
+    .where(
+      and(
+        eq(records.ownerId, ownerId),
+        eq(records.patientId, patientId),
+        isNull(records.voidedAt),
+      ),
+    )
+    .orderBy(asc(records.createdAt), asc(records.id));
+
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const versions = await getDb()
+    .selectDistinctOn([recordVersions.recordId])
+    .from(recordVersions)
+    .where(
+      and(
+        eq(recordVersions.ownerId, ownerId),
+        inArray(
+          recordVersions.recordId,
+          rows.map((record) => record.id),
+        ),
+      ),
+    )
+    .orderBy(recordVersions.recordId, desc(recordVersions.version));
+
+  const currentVersions = new Map(
+    versions.map((version) => [version.recordId, version]),
+  );
+
+  return rows.map((record) => {
+    const version = currentVersions.get(record.id);
+
+    if (!version) {
+      throw new Error("The record has no version");
+    }
+
+    return { record, version };
+  });
 };

@@ -22,7 +22,7 @@ const isMinorAt = (birthDate: string, date: Date) => {
   return date < adulthood;
 };
 
-const needsRenewal = (consent: Consent, birthDate: string) =>
+export const needsRenewal = (consent: Consent, birthDate: string) =>
   consent.status === "active" &&
   consent.grantor === "legal_representative" &&
   isMinorAt(birthDate, consent.collectedAt) &&

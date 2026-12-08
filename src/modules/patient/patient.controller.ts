@@ -1,6 +1,9 @@
+import { pipeline } from "node:stream/promises";
 import { NextFunction, Request, Response } from "express";
 import { AppLogger } from "../../shared/appLogger.js";
+import { errorDetails } from "../../shared/errorDetails.js";
 import * as patientService from "./patient.service.js";
+import * as patientExportService from "./patientExport.service.js";
 import { ListPatientsQuerySchema } from "./patient.schema.js";
 import { UnauthorizedException } from "../../shared/exceptions/index.js";
 
@@ -142,6 +145,39 @@ export const unarchive = async (
     return res.json(patient);
   } catch (err) {
     AppLogger.error("Error unarchiving patient");
+    return next(err);
+  }
+};
+
+export const exportPatient = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  AppLogger.info("Exporting patient...");
+  let streaming = false;
+
+  try {
+    if (!req.user) {
+      throw new UnauthorizedException("UNAUTHORIZED");
+    }
+
+    const { fileName, stream } = await patientExportService.exportPatient(
+      req.user,
+      req.params["id"] as string,
+    );
+
+    res.status(200).type("application/zip").attachment(fileName);
+    streaming = true;
+    await pipeline(stream, res);
+  } catch (err) {
+    if (streaming) {
+      AppLogger.error("Error streaming patient export", errorDetails(err));
+      res.destroy();
+      return;
+    }
+
+    AppLogger.error("Error exporting patient");
     return next(err);
   }
 };
