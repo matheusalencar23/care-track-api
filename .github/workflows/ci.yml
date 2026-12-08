@@ -44,36 +44,6 @@ jobs:
       - name: Install qpdf
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qpdf
 
-      - name: Diagnose PDF processing
-        continue-on-error: true
-        run: |
-          set +e
-          uname -r
-          qpdf --version | head -1
-          ulimit -a
-          dir=tests/fixtures/attachments
-          for f in document locked restricted; do
-            sh -c 'ulimit -v "$0" && exec qpdf "$@"' 1048576 --requires-password "$dir/$f.pdf"
-            echo "requires-password $f, com ulimit: exit=$?"
-            qpdf --requires-password "$dir/$f.pdf"
-            echo "requires-password $f, sem ulimit: exit=$?"
-          done
-          sh -c 'ulimit -v "$0" && exec qpdf "$@"' 1048576 "$dir/document.pdf" /tmp/rewritten.pdf
-          echo "rewrite document, com ulimit: exit=$?"
-          cp "$dir/document.pdf" /tmp/diag.pdf
-          node --import tsx --input-type=module -e '
-            const { removeMetadata, closeFileProcessing } = await import("./src/modules/attachment/attachment.file.ts");
-            try {
-              await removeMetadata("/tmp/diag.pdf", "application/pdf");
-              console.log("removeMetadata document: ok");
-            } catch (err) {
-              console.log("removeMetadata document: erro", err?.constructor?.name, err?.code, err?.signal);
-              console.log(String(err?.stderr ?? err?.message ?? err).slice(0, 2000));
-            } finally {
-              await closeFileProcessing();
-            }
-          '
-
       - name: Check
         run: npm run check
 

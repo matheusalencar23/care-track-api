@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { rename, rm, stat, writeFile } from "node:fs/promises";
+import { rename, rm, stat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { ExifTool } from "exiftool-vendored";
@@ -84,12 +84,15 @@ export const isPdf = (contentType: string) => contentType === "application/pdf";
 const hasLocation = (tags: object) =>
   Object.keys(tags).some((tag) => /^GPS|Location/i.test(tag));
 
-const qpdf = async (args: string[]) => {
-  await execFileAsync(
+const qpdf = async (args: string[], input = "") => {
+  const execution = execFileAsync(
     "sh",
     ["-c", 'ulimit -v "$0" && exec qpdf "$@"', String(QPDF_MEMORY_KB), ...args],
     { timeout: QPDF_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 },
   );
+  execution.child.stdin?.on("error", () => {});
+  execution.child.stdin?.end(input);
+  await execution;
 };
 
 const exitCode = (err: unknown) => (err as { code?: unknown }).code;
@@ -146,12 +149,16 @@ export const removeVideoMetadata = async (
   }
 };
 
-const rewritePdf = async (filePath: string, extraArgs: string[] = []) => {
-  const rewrittenPath = `${filePath}.rewritten`;
+const rewritePdf = async (
+  filePath: string,
+  extraArgs: string[] = [],
+  input?: string,
+) => {
+  const rewrittenPath = filePath.replace(/\.pdf$/, ".rewritten.pdf");
 
   try {
     try {
-      await qpdf([...extraArgs, filePath, rewrittenPath]);
+      await qpdf([...extraArgs, filePath, rewrittenPath], input);
     } catch (err) {
       if (exitCode(err) !== 3) {
         throw err;
@@ -165,29 +172,18 @@ const rewritePdf = async (filePath: string, extraArgs: string[] = []) => {
 };
 
 const decryptWithPassword = async (filePath: string, password: string) => {
-  const passwordPath = `${filePath}.password`;
-
   try {
-    await writeFile(passwordPath, password, { mode: 0o600 });
-    await rewritePdf(filePath, [
-      "--decrypt",
-      `--password-file=${passwordPath}`,
-    ]);
+    await rewritePdf(filePath, ["--decrypt", "--password-file=-"], password);
   } catch (err) {
     if (isInvalidPassword(err)) {
       throw new PdfPasswordInvalidError();
     }
 
     throw err;
-  } finally {
-    await rm(passwordPath, { force: true });
   }
 };
 
-export const removePdfMetadata = async (
-  filePath: string,
-  password?: string,
-) => {
+const cleanPdf = async (filePath: string, password?: string) => {
   if (await requiresPassword(filePath)) {
     if (password === undefined) {
       throw new PdfPasswordProtectedError();
@@ -208,6 +204,21 @@ export const removePdfMetadata = async (
 
   if (PDF_PERSONAL_TAGS.some((tag) => tag in tags)) {
     throw new Error("The PDF metadata could not be removed");
+  }
+};
+
+export const removePdfMetadata = async (
+  uploadPath: string,
+  password?: string,
+) => {
+  const filePath = `${uploadPath}.pdf`;
+
+  await rename(uploadPath, filePath);
+
+  try {
+    await cleanPdf(filePath, password);
+  } finally {
+    await rename(filePath, uploadPath);
   }
 };
 
