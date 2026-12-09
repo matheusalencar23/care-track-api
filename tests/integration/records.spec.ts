@@ -790,6 +790,191 @@ describe("record timeline", () => {
     expect(ids).toEqual([...ids].sort().reverse());
   });
 
+  const setCreatedAt = async (recordId: string, createdAt: string) => {
+    await adminQuery(`
+      BEGIN;
+      SET LOCAL session_replication_role = replica;
+      UPDATE records SET created_at = '${createdAt}' WHERE id = '${recordId}';
+      COMMIT;
+    `);
+  };
+
+  const createRecordAt = async (
+    agent: Agent,
+    patientId: string,
+    content: string,
+    createdAt: string,
+  ) => {
+    const recordId = await createRecord(agent, patientId, content);
+    await setCreatedAt(recordId, createdAt);
+    return recordId;
+  };
+
+  const createRecordsAcrossDays = async (agent: Agent, patientId: string) => {
+    await createRecordAt(
+      agent,
+      patientId,
+      "Dia 1",
+      "2026-12-01T12:00:00-03:00",
+    );
+    await createRecordAt(
+      agent,
+      patientId,
+      "Dia 2, início",
+      "2026-12-02T00:00:00-03:00",
+    );
+    await createRecordAt(
+      agent,
+      patientId,
+      "Dia 2, fim",
+      "2026-12-02T23:59:59.999999-03:00",
+    );
+    await createRecordAt(
+      agent,
+      patientId,
+      "Dia 3",
+      "2026-12-03T00:00:00-03:00",
+    );
+  };
+
+  it("should filter the timeline by period, with an inclusive start and an exclusive end", async () => {
+    const { agent } = await signedInAgent();
+    const patientId = await createPatient(agent);
+    await createRecordsAcrossDays(agent, patientId);
+
+    const page = await listRecords(agent, patientId, {
+      from: "2026-12-02T00:00:00-03:00",
+      to: "2026-12-03T00:00:00-03:00",
+    });
+
+    expect(page.items.map((item) => item.content)).toEqual([
+      "Dia 2, fim",
+      "Dia 2, início",
+    ]);
+    expect(page.nextCursor).toBeNull();
+  });
+
+  it("should compare the period as instants, whatever the time zone sent", async () => {
+    const { agent } = await signedInAgent();
+    const patientId = await createPatient(agent);
+    await createRecordsAcrossDays(agent, patientId);
+
+    const page = await listRecords(agent, patientId, {
+      from: "2026-12-02T03:00:00Z",
+      to: "2026-12-03T03:00:00Z",
+    });
+
+    expect(page.items.map((item) => item.content)).toEqual([
+      "Dia 2, fim",
+      "Dia 2, início",
+    ]);
+  });
+
+  it("should accept only the start or only the end of the period", async () => {
+    const { agent } = await signedInAgent();
+    const patientId = await createPatient(agent);
+    await createRecordsAcrossDays(agent, patientId);
+
+    const fromPage = await listRecords(agent, patientId, {
+      from: "2026-12-02T12:00:00-03:00",
+    });
+    expect(fromPage.items.map((item) => item.content)).toEqual([
+      "Dia 3",
+      "Dia 2, fim",
+    ]);
+
+    const toPage = await listRecords(agent, patientId, {
+      to: "2026-12-02T00:00:00-03:00",
+    });
+    expect(toPage.items.map((item) => item.content)).toEqual(["Dia 1"]);
+  });
+
+  it("should paginate within the period with a cursor", async () => {
+    const { agent } = await signedInAgent();
+    const patientId = await createPatient(agent);
+    await createRecordAt(
+      agent,
+      patientId,
+      "Antes",
+      "2026-11-30T12:00:00-03:00",
+    );
+    for (const [index, content] of ["1", "2", "3", "4", "5"].entries()) {
+      await createRecordAt(
+        agent,
+        patientId,
+        content,
+        `2026-12-01T1${index}:00:00-03:00`,
+      );
+    }
+    await createRecordAt(
+      agent,
+      patientId,
+      "Depois",
+      "2026-12-02T12:00:00-03:00",
+    );
+
+    const pages = await readAll(agent, patientId, {
+      limit: 2,
+      from: "2026-12-01T00:00:00-03:00",
+      to: "2026-12-02T00:00:00-03:00",
+    });
+
+    expect(pages.map((page) => page.items.map((item) => item.content))).toEqual(
+      [["5", "4"], ["3", "2"], ["1"]],
+    );
+  });
+
+  it("should filter the voided records by period", async () => {
+    const { agent } = await signedInAgent();
+    const patientId = await createPatient(agent);
+    const old = await createRecordAt(
+      agent,
+      patientId,
+      "Antigo",
+      "2026-11-01T12:00:00-03:00",
+    );
+    const recent = await createRecordAt(
+      agent,
+      patientId,
+      "Recente",
+      "2026-12-01T12:00:00-03:00",
+    );
+    for (const recordId of [old, recent]) {
+      await agent
+        .post(`${recordUrl(patientId, recordId)}/void`)
+        .send({ reason: "duplicate" })
+        .expect(200);
+    }
+
+    const page = await listRecords(agent, patientId, {
+      status: "voided",
+      from: "2026-12-01T00:00:00-03:00",
+    });
+
+    expect(page.items.map((item) => item.id)).toEqual([recent]);
+  });
+
+  it("should reject a period whose end is not after the start", async () => {
+    const { agent } = await signedInAgent();
+    const patientId = await createPatient(agent);
+
+    const response = await agent
+      .get(recordsUrl(patientId))
+      .query({
+        from: "2026-12-02T00:00:00-03:00",
+        to: "2026-12-02T00:00:00-03:00",
+      })
+      .expect(422);
+
+    expect(response.body.errors).toEqual([
+      {
+        location: "query",
+        path: "to",
+        message: "O fim do período deve ser posterior ao início",
+      },
+    ]);
+  });
+
   it("should hide voided records from the timeline and list them apart", async () => {
     const { agent } = await signedInAgent();
     const patientId = await createPatient(agent);
@@ -873,6 +1058,10 @@ describe("record timeline", () => {
     [{ limit: "abc" }],
     [{ cursor: "not-a-uuid" }],
     [{ status: "deleted" }],
+    [{ from: "ontem" }],
+    [{ from: "2026-12-02" }],
+    [{ from: "2026-12-02T00:00:00" }],
+    [{ to: "2026-13-02T00:00:00Z" }],
   ])("should reject the invalid query %o", async (query) => {
     const { agent } = await signedInAgent();
     const patientId = await createPatient(agent);

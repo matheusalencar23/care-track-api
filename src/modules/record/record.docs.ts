@@ -45,7 +45,9 @@ const RecordPageSchema = component(
     nextCursor: z
       .uuid()
       .nullable()
-      .meta({ description: "Valor do `cursor` da próxima página; nulo no fim" }),
+      .meta({
+        description: "Valor do `cursor` da próxima página; nulo no fim",
+      }),
   }),
 );
 
@@ -90,11 +92,14 @@ export const recordOperations: ApiOperation[] = [
     tag: "Registros",
     summary: "Linha do tempo do paciente",
     description:
-      "Versão atual de cada registro, do mais novo para o mais antigo, com paginação por cursor: envie o `nextCursor` da resposta como `cursor` para buscar a próxima página. Os anulados só aparecem com `status=voided`.",
+      "Versão atual de cada registro, do mais novo para o mais antigo, com paginação por cursor: envie o `nextCursor` da resposta como `cursor` para buscar a próxima página. Os anulados só aparecem com `status=voided`. `from` e `to` filtram pelo horário de criação do registro (início inclusivo, fim exclusivo) e podem ser combinados com o cursor: repita os mesmos filtros em todas as páginas.",
     authenticated: true,
     request: ListRecordsSchema,
     responses: {
-      200: { description: "Página da linha do tempo.", schema: RecordPageSchema },
+      200: {
+        description: "Página da linha do tempo.",
+        schema: RecordPageSchema,
+      },
       404: patientNotFound,
     },
   },

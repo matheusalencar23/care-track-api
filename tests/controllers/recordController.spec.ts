@@ -309,7 +309,12 @@ describe("recordController", () => {
       const req = createMockRequest({
         user,
         params: { id: "patient-1" },
-        query: { limit: "5", status: "voided" },
+        query: {
+          limit: "5",
+          status: "voided",
+          from: "2026-12-01T00:00:00-03:00",
+          to: "2026-12-02T00:00:00-03:00",
+        },
       });
       const res = createMockResponse();
 
@@ -318,6 +323,8 @@ describe("recordController", () => {
       expect(listRecords).toHaveBeenCalledWith("owner-1", "patient-1", {
         status: "voided",
         limit: 5,
+        from: "2026-12-01T00:00:00-03:00",
+        to: "2026-12-02T00:00:00-03:00",
       });
       expect(res.json).toHaveBeenCalledWith(page);
     });

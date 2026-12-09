@@ -39,16 +39,38 @@ export const CreateRecordSchema = z.object({
     ),
 });
 
-export const ListRecordsQuerySchema = z.object({
-  status: z.enum(["active", "voided"], "Status inválido").default("active"),
-  cursor: z.uuid("Cursor inválido").optional(),
-  limit: z.coerce
-    .number("Limite inválido")
-    .int("Limite inválido")
-    .min(1, "O limite deve ser entre 1 e 100")
-    .max(100, "O limite deve ser entre 1 e 100")
-    .default(20),
-});
+const periodBoundarySchema = (error: string) =>
+  z.iso.datetime({ error, offset: true, abort: true }).optional();
+
+export const ListRecordsQuerySchema = z
+  .object({
+    status: z.enum(["active", "voided"], "Status inválido").default("active"),
+    cursor: z.uuid("Cursor inválido").optional(),
+    limit: z.coerce
+      .number("Limite inválido")
+      .int("Limite inválido")
+      .min(1, "O limite deve ser entre 1 e 100")
+      .max(100, "O limite deve ser entre 1 e 100")
+      .default(20),
+    from: periodBoundarySchema("Início do período inválido").meta({
+      description:
+        "Início do período (inclusivo), em ISO 8601 com fuso horário. Filtra pelo horário de criação do registro.",
+    }),
+    to: periodBoundarySchema("Fim do período inválido").meta({
+      description:
+        "Fim do período (exclusivo), em ISO 8601 com fuso horário. Para incluir um dia inteiro, envie o início do dia seguinte.",
+    }),
+  })
+  .refine(
+    (query) =>
+      query.from === undefined ||
+      query.to === undefined ||
+      new Date(query.from) < new Date(query.to),
+    {
+      message: "O fim do período deve ser posterior ao início",
+      path: ["to"],
+    },
+  );
 
 export type ListRecordsQuery = z.infer<typeof ListRecordsQuerySchema>;
 

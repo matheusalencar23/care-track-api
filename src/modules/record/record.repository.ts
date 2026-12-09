@@ -3,9 +3,11 @@ import {
   asc,
   desc,
   eq,
+  gte,
   inArray,
   isNotNull,
   isNull,
+  lt,
   sql,
 } from "drizzle-orm";
 import { getDb, single } from "../../db/db.js";
@@ -174,6 +176,14 @@ export const listForPatient = async (
       ? isNotNull(records.voidedAt)
       : isNull(records.voidedAt),
   ];
+
+  if (query.from) {
+    conditions.push(gte(records.createdAt, new Date(query.from)));
+  }
+
+  if (query.to) {
+    conditions.push(lt(records.createdAt, new Date(query.to)));
+  }
 
   if (query.cursor) {
     conditions.push(
